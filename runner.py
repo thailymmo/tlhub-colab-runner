@@ -14,7 +14,8 @@ try:
     if not os.path.exists(R): sh(f'git clone -q --depth 1 git@github.com:thailymmo/tlhub-gpu-jobs.git {R}')
     sh('nvidia-smi -L')
     import importlib.util as iu
-    need = [m for m in ['diffusers', 'transformers', 'accelerate', 'kornia', 'timm', 'einops', 'hf_transfer'] if iu.find_spec(m) is None]
+    need = [m for m in ['diffusers', 'transformers', 'accelerate', 'kornia', 'timm', 'einops', 'hf_transfer', 'sentencepiece', 'imageio', 'imageio_ffmpeg'] if iu.find_spec(m) is None]
+    need = [{'imageio_ffmpeg': 'imageio-ffmpeg'}.get(m, m) for m in need]
     if need: sh('pip -q install ' + ' '.join(need))  # KHÔNG -U: giữ nguyên torch CUDA của Colab
     os.environ['HF_HUB_ENABLE_HF_TRANSFER'] = '1'
     import torch
