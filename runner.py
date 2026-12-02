@@ -2,7 +2,7 @@
 # Hết việc thì chờ thêm IDLE giây xem có lô mới (khỏi tải lại model); quá IDLE thì TỰ NGẮT runtime. Lỗi ở đâu cũng ngắt.
 import os, json, glob, subprocess, time, shutil, base64
 from google.colab import userdata, runtime
-IDLE = 300
+IDLE = 0  # xong lô là ngắt ngay (user dặn: không để phiên treo)
 R = '/content/jobs'
 def sh(c): print('$', c[:120], flush=True); subprocess.run(c, shell=True, check=True)
 try:
@@ -50,7 +50,7 @@ try:
         batches = sorted(glob.glob(f'{R}/batches/*/jobs.json'))
         if not batches:
             if time.time() - last > IDLE: print('Hết việc', IDLE, 's — ngắt', flush=True); break
-            time.sleep(20); continue
+            time.sleep(5); continue
         for bf in batches:
             B = os.path.dirname(bf); bid = os.path.basename(B); jobs = json.load(open(bf)); OUT = f'/content/out/{bid}'; os.makedirs(OUT, exist_ok=True)
             print('== lô', bid, len(jobs), 'việc', flush=True)
