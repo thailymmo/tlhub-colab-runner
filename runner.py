@@ -63,7 +63,12 @@ try:
             for k in [k for k in M if k != 'loop']: del M[k]
             torch.cuda.empty_cache()
             from diffusers import LTXImageToVideoPipeline
-            p = LTXImageToVideoPipeline.from_pretrained('Lightricks/LTX-Video', torch_dtype=torch.bfloat16); p.enable_model_cpu_offload(); M['loop'] = p
+            from huggingface_hub import snapshot_download
+            from transformers import T5EncoderModel
+            # bỏ T5 fp32 19GB của repo gốc → dùng T5 bf16 9,5GB tương đương (cùng kiến trúc) — tổng tải ~28GB → ~18GB
+            ltx = snapshot_download('Lightricks/LTX-Video', allow_patterns=['model_index.json', 'scheduler/*', 'tokenizer/*', 'transformer/*', 'vae/*', 'text_encoder/config.json'])
+            te = T5EncoderModel.from_pretrained('city96/t5-v1_1-xxl-encoder-bf16', torch_dtype=torch.bfloat16)
+            p = LTXImageToVideoPipeline.from_pretrained(ltx, text_encoder=te, torch_dtype=torch.bfloat16); p.enable_model_cpu_offload(); M['loop'] = p
         from diffusers.utils import export_to_video
         im = Image.open(f"{B}/{j['in']}").convert('RGB'); W0, H0 = im.size
         w, h = (768, 512) if W0 >= H0 else (512, 768); im = im.resize((w, h))
