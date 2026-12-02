@@ -28,7 +28,7 @@ try:
         if 'img' not in M:
             from diffusers import StableDiffusionXLPipeline, DPMSolverMultistepScheduler
             p = StableDiffusionXLPipeline.from_pretrained('SG161222/RealVisXL_V5.0_Lightning', torch_dtype=torch.float16, variant='fp16', use_safetensors=True).to('cuda')
-            p.scheduler = DPMSolverMultistepScheduler.from_config(p.scheduler.config, use_karras_sigmas=True, algorithm_type='sde-dpmsolver++'); p.enable_vae_tiling(); M['img'] = p
+            p.scheduler = DPMSolverMultistepScheduler.from_config(p.scheduler.config, use_karras_sigmas=True, algorithm_type='sde-dpmsolver++'); p.vae.enable_tiling(); M['img'] = p
         w, h = j['size']
         M['img'](prompt=j['prompt'] + ', photorealistic, natural light, high detail, 35mm photo', negative_prompt=NEG, width=w, height=h, num_inference_steps=6, guidance_scale=1.6).images[0].save(f"{OUT}/{j['id']}.png")
 
