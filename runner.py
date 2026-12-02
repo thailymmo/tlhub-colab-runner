@@ -40,10 +40,43 @@ try:
         tf = transforms.Compose([transforms.Resize((1024, 1024)), transforms.ToTensor(), transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])])
         im = Image.open(f"{B}/{j['in']}").convert('RGB')
         with torch.no_grad(): pred = M['cut'](tf(im).unsqueeze(0).to('cuda').half())[-1].sigmoid().cpu()[0].squeeze().float()
-        mask = transforms.ToPILImage()(pred).resize(im.size); im.putalpha(mask)
+        mask = transforms.ToPILImage()(pred).resize(im.size)
+        import numpy as np, scipy.ndimage as ndi
+        a = np.array(mask); lab, n = ndi.label(a > 128)
+        if n > 1:  # giữ mảng lớn + mảng ≥5% mảng lớn nhất → bỏ mẩu vụn
+            sizes = ndi.sum(np.ones_like(a), lab, range(1, n + 1)); keep = [i + 1 for i, v in enumerate(sizes) if v >= 0.05 * sizes.max()]
+            a = np.where(ndi.binary_dilation(np.isin(lab, keep), iterations=6), a, 0).astype('uint8'); mask = Image.fromarray(a)
+        im.putalpha(mask)
         bb = mask.point(lambda v: 255 if v > 20 else 0).getbbox(); (im.crop(bb) if bb else im).save(f"{OUT}/{j['id']}.png")
 
-    TASKS = {'img': do_img, 'cutout': do_cutout}
+    def do_depth(j, B, OUT):
+        if 'depth' not in M:
+            from transformers import pipeline
+            M['depth'] = pipeline('depth-estimation', model='depth-anything/Depth-Anything-V2-Large-hf', device=0)
+        im = Image.open(f"{B}/{j['in']}").convert('RGB')
+        d = M['depth'](im)['depth'].resize(im.size)  # sáng = gần
+        d.save(f"{OUT}/{j['id']}.png")
+
+    def do_loop(j, B, OUT):
+        # ảnh → video 5 giây (LTX-Video), rồi ghép xuôi+ngược thành vòng lặp liền mạch
+        if 'loop' not in M:
+            for k in [k for k in M if k != 'loop']: del M[k]
+            torch.cuda.empty_cache()
+            from diffusers import LTXImageToVideoPipeline
+            p = LTXImageToVideoPipeline.from_pretrained('Lightricks/LTX-Video', torch_dtype=torch.bfloat16); p.enable_model_cpu_offload(); M['loop'] = p
+        from diffusers.utils import export_to_video
+        im = Image.open(f"{B}/{j['in']}").convert('RGB'); W0, H0 = im.size
+        w, h = (768, 512) if W0 >= H0 else (512, 768); im = im.resize((w, h))
+        frames = M['loop'](image=im, prompt=j['prompt'] + ', subtle slow motion, static camera, cinematic, high quality',
+                           negative_prompt='camera shake, zoom, pan, fast motion, distorted, warped, text, watermark, low quality',
+                           width=w, height=h, num_frames=97, num_inference_steps=40, guidance_scale=3.0).frames[0]
+        raw = f"/content/{j['id']}-raw.mp4"; export_to_video(frames, raw, fps=24)
+        fx = "[0:v]split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1[v]"
+        sh(f"ffmpeg -loglevel error -y -i {raw} -filter_complex '{fx}' -map '[v]' -c:v libx264 -crf 24 -pix_fmt yuv420p -movflags +faststart -an {OUT}/{j['id']}.mp4")
+        sh(f"ffmpeg -loglevel error -y -i {OUT}/{j['id']}.mp4 -c:v libvpx-vp9 -b:v 0 -crf 36 -row-mt 1 -an {OUT}/{j['id']}.webm")
+        frames[0].save(f"{OUT}/{j['id']}.jpg", quality=85)
+
+    TASKS = {'img': do_img, 'cutout': do_cutout, 'depth': do_depth, 'loop': do_loop}
     last = time.time()
     while True:
         sh(f'cd {R} && git pull -q --rebase')
