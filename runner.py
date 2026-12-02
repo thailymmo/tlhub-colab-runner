@@ -3,7 +3,8 @@ import os, json, glob, subprocess, time, shutil
 from google.colab import userdata, runtime
 def sh(c): print('$', c[:120], flush=True); subprocess.run(c, shell=True, check=True)
 os.makedirs(os.path.expanduser('~/.ssh'), exist_ok=True)
-open(os.path.expanduser('~/.ssh/id_ed25519'), 'w').write(userdata.get('TLGPU_DEPLOY_KEY').strip() + '\n'); os.chmod(os.path.expanduser('~/.ssh/id_ed25519'), 0o600)
+import base64; _k = userdata.get('TLGPU_DEPLOY_KEY').strip(); _k = _k if _k.startswith('-----') else base64.b64decode(_k).decode()
+open(os.path.expanduser('~/.ssh/id_ed25519'), 'w').write(_k.strip() + '\n'); os.chmod(os.path.expanduser('~/.ssh/id_ed25519'), 0o600)
 sh('ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null')
 sh('git config --global user.email gpu@tlhub.cloud; git config --global user.name tlhub-gpu')
 R = '/content/jobs'
