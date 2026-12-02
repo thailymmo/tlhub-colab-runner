@@ -92,13 +92,15 @@ try:
         for bf in batches:
             B = os.path.dirname(bf); bid = os.path.basename(B); jobs = json.load(open(bf)); OUT = f'/content/out/{bid}'; os.makedirs(OUT, exist_ok=True)
             print('== lô', bid, len(jobs), 'việc', flush=True)
+            errs = {}
             for j in jobs:
                 t = time.time()
                 try: TASKS[j['kind']](j, B, OUT); print(' ', j['kind'], j['name'], round(time.time() - t, 1), 's', flush=True)
-                except Exception as e: print('  LỖI', j['kind'], j['name'], repr(e)[:200], flush=True)
+                except Exception as e:
+                    import traceback; errs[j['id']] = traceback.format_exc()[-1500:]; print('  LỖI', j['kind'], j['name'], repr(e)[:200], flush=True)
             W = f'/content/push-{bid}'; shutil.rmtree(W, ignore_errors=True); os.makedirs(W)
             for f in glob.glob(f'{OUT}/*'): shutil.copy(f, W)
-            json.dump({'batch': bid, 'n': len(os.listdir(W)), 'gpu': GPU}, open(f'{W}/done.json', 'w'))
+            json.dump({'batch': bid, 'n': len(os.listdir(W)), 'gpu': GPU, 'errors': errs}, open(f'{W}/done.json', 'w'), ensure_ascii=False)
             sh(f'cd {W} && git init -q -b out-{bid} && git add -A && git commit -qm "kết quả {bid}" && git push -q -f git@github.com:thailymmo/tlhub-gpu-jobs.git out-{bid}')
             sh(f'cd {R} && git rm -rq batches/{bid} && git commit -qm "xong {bid}" && git push -q')
         last = time.time()
