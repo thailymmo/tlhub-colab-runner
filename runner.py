@@ -56,7 +56,9 @@ try:
             M['depth'] = pipeline('depth-estimation', model='depth-anything/Depth-Anything-V2-Large-hf', device=0)
         im = Image.open(f"{B}/{j['in']}").convert('RGB')
         d = M['depth'](im)['depth'].resize(im.size)  # sáng = gần
-        d.save(f"{OUT}/{j['id']}.png")
+        from PIL import ImageFilter  # nới vùng gần + làm mềm viền → không bóng ma/nhân đôi ở mép người khi lệch 2.5D
+        sm = d.convert('L').resize((d.width // 4, d.height // 4), Image.LANCZOS).filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.GaussianBlur(4))
+        sm.resize(d.size, Image.BICUBIC).filter(ImageFilter.GaussianBlur(3)).save(f"{OUT}/{j['id']}.png")
 
     def do_loop(j, B, OUT):
         # ảnh → video 5 giây (LTX-Video), rồi ghép xuôi+ngược thành vòng lặp liền mạch
@@ -80,10 +82,14 @@ try:
                            negative_prompt='camera shake, zoom, pan, fast motion, distorted, warped, text, watermark, low quality',
                            width=w, height=h, num_frames=97, num_inference_steps=40, guidance_scale=3.0).frames[0]
         raw = f"/content/{j['id']}-raw.mp4"; export_to_video(frames, raw, fps=24)
-        fx = "[0:v]split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1[v]"
-        sh(f"ffmpeg -loglevel error -y -i {raw} -filter_complex '{fx}' -map '[v]' -c:v libx264 -crf 24 -pix_fmt yuv420p -movflags +faststart -an {OUT}/{j['id']}.mp4")
+        # KHÔNG ghép xuôi+ngược (xe chạy lùi, nước chảy ngược) → làm chậm 1,7× bằng nội suy, nối cuối→đầu hoà mờ 1,2s
+        slow = f"/content/{j['id']}-slow.mp4"
+        sh(f"ffmpeg -loglevel error -y -i {raw} -vf 'setpts=1.7*PTS,minterpolate=fps=24:mi_mode=mci:mc_mode=aobmc:vsbmc=1' -c:v libx264 -crf 16 -an {slow}")
+        D = float(subprocess.run(f'ffprobe -v error -show_entries format=duration -of csv=p=0 {slow}', shell=True, capture_output=True, text=True).stdout); F = 1.2
+        fx = f"[0:v]split[a][b];[a]trim=start={F},setpts=PTS-STARTPTS[body];[b]trim=end={F},setpts=PTS-STARTPTS[head];[body][head]xfade=transition=fade:duration={F}:offset={D - 2 * F:.3f},format=yuv420p[v]"
+        sh(f"ffmpeg -loglevel error -y -i {slow} -filter_complex '{fx}' -map '[v]' -c:v libx264 -crf 20 -movflags +faststart -an {OUT}/{j['id']}.mp4")
         sh(f"ffmpeg -loglevel error -y -i {OUT}/{j['id']}.mp4 -c:v libvpx-vp9 -b:v 0 -crf 36 -row-mt 1 -an {OUT}/{j['id']}.webm")
-        frames[0].save(f"{OUT}/{j['id']}.jpg", quality=85)
+        sh(f"ffmpeg -loglevel error -y -i {OUT}/{j['id']}.mp4 -frames:v 1 -q:v 3 {OUT}/{j['id']}.jpg")  # poster = khung đầu vòng lặp
 
     TASKS = {'img': do_img, 'cutout': do_cutout, 'depth': do_depth, 'loop': do_loop}
     last = time.time()
