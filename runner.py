@@ -95,6 +95,9 @@ try:
             time.sleep(5); continue
         for bf in batches:
             B = os.path.dirname(bf); bid = os.path.basename(B); jobs = json.load(open(bf)); OUT = f'/content/out/{bid}'; os.makedirs(OUT, exist_ok=True)
+            need = open(f'{B}/need.txt').read().strip().split(',') if os.path.exists(f'{B}/need.txt') else []
+            if need and not any(g.upper() in GPU.upper() for g in need):  # vd. xin L4 mà Colab cấp T4 → KHÔNG chạy, ngắt ngay (tlgpu tự đưa lô về hàng đợi)
+                print('SAI GPU', GPU, '∉', need, '— bỏ lô, ngắt', flush=True); raise SystemExit(0)
             print('== lô', bid, len(jobs), 'việc', flush=True)
             errs = {}
             for j in jobs:
