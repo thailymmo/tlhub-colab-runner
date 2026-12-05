@@ -101,8 +101,12 @@ from acestep.handler import AceStepHandler
 from acestep.llm_inference import LLMHandler
 from acestep.inference import GenerationParams, GenerationConfig, generate_music
 jobs, OUT, ROOT = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3]
-# T4 (7.5) không có bf16 → DiT tự chọn fp16; LM 1.7B cũng fp16 (như nano-vllm của ACE-Step làm trên GPU cũ). Không torch.compile.
-# DiT fp16 ~4,7GB + LM fp16 ~3,4GB vừa T4 15GB → không offload CPU (RAM Colab chỉ ~12GB).
+# T4 (7.5) không có bf16 → DiT tự chọn fp16. LM 1.7B ở fp16 ra NaN (thử 05/12: 'probability tensor contains inf/nan')
+# → LM float32 (~6,8GB), offload CPU khi không dùng để DiT có chỗ. Không torch.compile.
+# USE_LM=0 (lượt 2, cho việc lượt 1 hỏng): chỉ DiT, không LM.
+USE_LM = os.environ.get('USE_LM', '1') == '1'; bf16 = torch.cuda.get_device_capability(0)[0] >= 8
+jobs = [j for j in jobs if not os.path.exists(f'{OUT}/{j["id"]}.wav')]
+if not jobs: sys.exit(0)
 errs = {}
 try:
     dit = AceStepHandler()
@@ -110,15 +114,16 @@ try:
                                      offload_to_cpu=False, quantization=None, prefer_source='huggingface')
     if not ok: raise RuntimeError('DiT: ' + msg[-800:])
     llm = LLMHandler()
-    msg, ok = llm.initialize(checkpoint_dir=os.path.join(ROOT, 'checkpoints'), lm_model_path='acestep-5Hz-lm-1.7B', backend='pt', device='cuda',
-                             offload_to_cpu=False, dtype=None if torch.cuda.get_device_capability(0)[0] >= 8 else torch.float16)
-    if not ok: raise RuntimeError('LM: ' + msg[-800:])
+    if USE_LM:
+        msg, ok = llm.initialize(checkpoint_dir=os.path.join(ROOT, 'checkpoints'), lm_model_path='acestep-5Hz-lm-1.7B', backend='pt', device='cuda',
+                                 offload_to_cpu=not bf16, dtype=None if bf16 else torch.float32)
+        if not ok: raise RuntimeError('LM: ' + msg[-800:])
 except Exception:
     tb = traceback.format_exc()[-1500:]; print(tb, flush=True)
     json.dump({j['id']: 'nạp model lỗi:\n' + tb for j in jobs}, open('/content/music-errors.json', 'w')); sys.exit(1)
 for j in jobs:
     t = time.time(); secs = float(j['secs'])
-    for think in (True, False):  # LM lỗi (vd. NaN fp16) → thử lại chỉ DiT
+    for think in [USE_LM]:
         try:
             p = GenerationParams(task_type='text2music', caption=j['prompt'] + ', instrumental, no vocals, gentle intro, clean ending',
                                  lyrics='[Instrumental]', instrumental=True, duration=secs + 3, inference_steps=8, shift=3.0, thinking=think)
@@ -131,6 +136,8 @@ for j in jobs:
             print('  music', j['name'], 'LM' if think else 'không LM', round(time.time() - t, 1), 's', flush=True); errs.pop(j['id'], None); break
         except Exception:
             errs[j['id']] = traceback.format_exc()[-1500:]; print('  LỖI music', j['name'], 'LM' if think else 'không LM', errs[j['id']][-300:], flush=True)
+            if 'device-side assert' in errs[j['id']] or 'CUDA error' in errs[j['id']]:  # context CUDA hỏng → dừng, lượt sau làm tiếp
+                json.dump(errs, open('/content/music-errors.json', 'w')); sys.exit(2)
         torch.cuda.empty_cache()
 json.dump(errs, open('/content/music-errors.json', 'w'))
 '''
@@ -148,8 +155,10 @@ json.dump(errs, open('/content/music-errors.json', 'w'))
             # env tối giản: biến của Colab (PYTHONPATH=/env/python, MPLBACKEND inline, UV_CONSTRAINT…) làm hỏng venv riêng
             env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LD_LIBRARY_PATH', 'CUDA_HOME', 'NVIDIA_VISIBLE_DEVICES', 'LANG') if k in os.environ}
             env.update(TORCH_COMPILE_DISABLE='1', ACESTEP_DOWNLOAD_SOURCE='huggingface', PYTHONUNBUFFERED='1', MPLBACKEND='Agg')
+            gen = f'uv run --no-sync python /content/music_gen.py /content/music-jobs.json {OUT} {ACE}'
+            # lượt 1 có LM; lượt 2 (tiến trình mới, CUDA sạch) chỉ DiT cho việc lượt 1 chưa xong; lượt 3 thử lại lần nữa
             cmd = (f'cd {ACE} && uv run --no-sync python -c "import torch;print(\\"venv torch\\",torch.__version__,torch.cuda.is_available())" '
-                   f'&& uv run --no-sync python /content/music_gen.py /content/music-jobs.json {OUT} {ACE}')
+                   f'&& {{ USE_LM=1 {gen}; USE_LM=1 {gen}; USE_LM=0 {gen}; }}')
             r = subprocess.run(['bash', '-c', f'set -o pipefail; ( {cmd} ) 2>&1 | tee /content/music.log'], env=env)
             shutil.copy('/content/music.log', f'{OUT}/music-log.txt')  # đẩy về cùng kết quả để xem lỗi
             M['music'] = B; M['music_rc'] = r.returncode
