@@ -141,17 +141,21 @@ json.dump(errs, open('/content/music-errors.json', 'w'))
             torch.cuda.empty_cache()
             if not os.path.exists(ACE): sh(f'git clone -q https://github.com/ACE-Music/ACE-Step-1.5.git {ACE} && cd {ACE} && git checkout -q {ACE_SHA}')
             if shutil.which('uv') is None: sh('pip -q install uv')
-            sh(f'cd {ACE} && uv sync -q')
+            sh(f'cd {ACE} && env -u UV_CONSTRAINT -u UV_BUILD_CONSTRAINT -u VIRTUAL_ENV uv sync -q')
             mj = [x for x in json.load(open(f'{B}/jobs.json')) if x['kind'] == 'music']
             json.dump(mj, open('/content/music-jobs.json', 'w')); open('/content/music_gen.py', 'w').write(MUSIC_GEN)
             if os.path.exists('/content/music-errors.json'): os.remove('/content/music-errors.json')
-            env = {k: v for k, v in os.environ.items() if k != 'HF_HUB_ENABLE_HF_TRANSFER'}  # venv không có hf_transfer
-            env.update(TORCH_COMPILE_DISABLE='1', ACESTEP_DOWNLOAD_SOURCE='huggingface', PYTHONUNBUFFERED='1')
-            r = subprocess.run(f'cd {ACE} && uv run --no-sync python /content/music_gen.py /content/music-jobs.json {OUT} {ACE}', shell=True, env=env)
+            # env tối giản: biến của Colab (PYTHONPATH=/env/python, MPLBACKEND inline, UV_CONSTRAINT…) làm hỏng venv riêng
+            env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LD_LIBRARY_PATH', 'CUDA_HOME', 'NVIDIA_VISIBLE_DEVICES', 'LANG') if k in os.environ}
+            env.update(TORCH_COMPILE_DISABLE='1', ACESTEP_DOWNLOAD_SOURCE='huggingface', PYTHONUNBUFFERED='1', MPLBACKEND='Agg')
+            cmd = (f'cd {ACE} && uv run --no-sync python -c "import torch;print(\\"venv torch\\",torch.__version__,torch.cuda.is_available())" '
+                   f'&& uv run --no-sync python /content/music_gen.py /content/music-jobs.json {OUT} {ACE}')
+            r = subprocess.run(['bash', '-c', f'set -o pipefail; ( {cmd} ) 2>&1 | tee /content/music.log'], env=env)
+            shutil.copy('/content/music.log', f'{OUT}/music-log.txt')  # đẩy về cùng kết quả để xem lỗi
             M['music'] = B; M['music_rc'] = r.returncode
         if not os.path.exists(f"{OUT}/{j['id']}.wav"):
             e = json.load(open('/content/music-errors.json')).get(j['id']) if os.path.exists('/content/music-errors.json') else None
-            raise RuntimeError(e or f"music_gen thoát mã {M.get('music_rc')} (lỗi nạp model/cài đặt — xem log Colab)")
+            raise RuntimeError(e or f"music_gen thoát mã {M.get('music_rc')}:\n" + open('/content/music.log', errors='replace').read()[-1500:])
 
     TASKS = {'img': do_img, 'cutout': do_cutout, 'depth': do_depth, 'loop': do_loop, 'music': do_music}
     last = time.time()
